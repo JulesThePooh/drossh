@@ -111,6 +111,7 @@ export namespace main {
 	    connections: Connection[];
 	    keys: SSHKey[];
 	    language: string;
+	    fontSize?: number;
 	
 	    static createFrom(source: any = {}) {
 	        return new Store(source);
@@ -122,6 +123,7 @@ export namespace main {
 	        this.connections = this.convertValues(source["connections"], Connection);
 	        this.keys = this.convertValues(source["keys"], SSHKey);
 	        this.language = source["language"];
+	        this.fontSize = source["fontSize"];
 	    }
 	
 		convertValues(a: any, classs: any, asMap: boolean = false): any {

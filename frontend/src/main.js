@@ -7,7 +7,7 @@ import { EventsOn, ClipboardSetText, ClipboardGetText } from '../wailsjs/runtime
 import { LANGS, t, setLang, getLang, detectLang, applyStaticI18n } from './i18n';
 
 /* ===================== État ===================== */
-let store = { folders: [], connections: [], keys: [], language: '' };
+let store = { folders: [], connections: [], keys: [], language: '', fontSize: 0 };
 let sessions = [];          // [{id, label, term, fit, pane, connId, closed}]
 let activeSid = null;
 let editingConnId = null;
@@ -31,7 +31,7 @@ function persist() { SaveStore(store).catch((e) => console.error('save', e)); }
 async function loadStore() {
   try {
     const s = await LoadStore();
-    store = { folders: s.folders || [], connections: s.connections || [], keys: s.keys || [], language: s.language || '' };
+    store = { folders: s.folders || [], connections: s.connections || [], keys: s.keys || [], language: s.language || '', fontSize: s.fontSize || 0 };
   } catch (e) { console.error('load', e); }
 }
 
@@ -336,28 +336,79 @@ function optsFromConnection(conn) {
   return o;
 }
 
+/* ----- Zoom du terminal (Ctrl+molette, Ctrl +/-, Ctrl 0) : commun à tous les onglets ----- */
+const FONT_DEFAULT = 13, FONT_MIN = 8, FONT_MAX = 32;
+function fontSize() { const n = store.fontSize || FONT_DEFAULT; return Math.min(FONT_MAX, Math.max(FONT_MIN, n)); }
+let fontSaveTimer = null;
+function applyFontSize(n) {
+  n = Math.min(FONT_MAX, Math.max(FONT_MIN, n));
+  store.fontSize = n === FONT_DEFAULT ? 0 : n;
+  sessions.forEach((s) => { s.term.options.fontSize = n; });
+  // Seul l'onglet visible peut être mesuré ; les autres se réajustent à l'activation.
+  const s = sessions.find((x) => x.id === activeSid);
+  if (s && !s.closed) { s.fit.fit(); Resize(s.id, s.term.cols, s.term.rows); }
+  clearTimeout(fontSaveTimer);
+  fontSaveTimer = setTimeout(persist, 400); // évite d'écrire le fichier à chaque cran de molette
+}
+function zoomTerminal(delta) { applyFontSize(delta === 0 ? FONT_DEFAULT : fontSize() + delta); }
+// Renvoie +1 / -1 / 0 (reset) si la touche est un raccourci de zoom, sinon null.
+// e.key gère QWERTY et AZERTY (« + » = Maj+= sur les deux), e.code gère le pavé numérique.
+function zoomKey(e) {
+  if (!e.ctrlKey || e.altKey || e.metaKey) return null;
+  if (e.key === '+' || e.key === '=' || e.code === 'NumpadAdd') return 1;
+  if (e.key === '-' || e.code === 'NumpadSubtract') return -1;
+  if (!e.shiftKey && (e.code === 'Digit0' || e.code === 'Numpad0')) return 0;
+  return null;
+}
+
 function makeTerminal(sid, pane) {
-  const t = new Terminal({
+  const term = new Terminal({
     fontFamily: 'JetBrains Mono, Fira Code, Cascadia Code, monospace',
-    fontSize: 13,
+    fontSize: fontSize(),
     cursorBlink: true,
     theme: { background: '#0b0f14', foreground: '#c9d4e0', cursor: '#4aa3df' },
   });
   const f = new FitAddon();
-  t.loadAddon(f);
-  t.open(pane);
+  term.loadAddon(f);
+  term.open(pane);
 
-  // Copier (Ctrl+Maj+C) / Coller (Ctrl+Maj+V, via term.paste → bracketed paste).
-  t.attachCustomKeyEventHandler((e) => {
-    if (e.type !== 'keydown' || !e.ctrlKey || !e.shiftKey) return true;
-    if (e.code === 'KeyC') { e.preventDefault(); const s = t.getSelection(); if (s) ClipboardSetText(s); return false; }
+  const copySel = () => { const s = term.getSelection(); if (s) ClipboardSetText(s); return s; };
+  const pasteClip = () => ClipboardGetText().then((x) => { if (x) term.paste(x); });
+
+  term.attachCustomKeyEventHandler((e) => {
+    if (e.type !== 'keydown') return true;
+    const z = zoomKey(e);
+    if (z !== null) { e.preventDefault(); zoomTerminal(z); return false; }
+    if (!e.ctrlKey || !e.shiftKey) return true;
+    // Copier (Ctrl+Maj+C) / Coller (Ctrl+Maj+V, via term.paste → bracketed paste).
+    if (e.code === 'KeyC') { e.preventDefault(); copySel(); return false; }
     // preventDefault() indispensable : sans lui, webkit déclenche AUSSI un collage
     // natif en plus de notre t.paste() → le texte était collé en double.
-    if (e.code === 'KeyV') { e.preventDefault(); ClipboardGetText().then((x) => { if (x) t.paste(x); }); return false; }
+    if (e.code === 'KeyV') { e.preventDefault(); pasteClip(); return false; }
     return true;
   });
-  t.onData((d) => SendInput(sid, d));
-  return { term: t, fit: f };
+
+  // Ctrl+molette = zoom. En phase de capture pour passer AVANT le défilement de xterm.
+  pane.addEventListener('wheel', (e) => {
+    if (!e.ctrlKey) return;
+    e.preventDefault(); e.stopPropagation();
+    if (e.deltaY !== 0) zoomTerminal(e.deltaY < 0 ? 1 : -1);
+  }, { capture: true, passive: false });
+
+  // Clic droit façon PuTTY : sélection → copier (et désélectionner), sinon → coller.
+  pane.addEventListener('contextmenu', (e) => {
+    e.preventDefault();
+    if (term.hasSelection()) {
+      copySel(); term.clearSelection();
+      toast(t('toast.copied'), 'ok');
+    } else {
+      pasteClip();
+    }
+    term.focus();
+  });
+
+  term.onData((d) => SendInput(sid, d));
+  return { term, fit: f };
 }
 
 async function createSession(opts, label, connId) {
@@ -725,7 +776,8 @@ async function importConfig() {
   try {
     const s = await ImportStore();
     if (!s) return; // annulé dans le sélecteur de fichier
-    store = { folders: s.folders || [], connections: s.connections || [], keys: s.keys || [], language: s.language || store.language };
+    store = { folders: s.folders || [], connections: s.connections || [], keys: s.keys || [], language: s.language || store.language, fontSize: s.fontSize || store.fontSize };
+    applyFontSize(fontSize());
     selectedConnId = null;
     if (store.language) setLang(store.language); // la langue importée prend le dessus
     applyI18n();

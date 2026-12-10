@@ -35,7 +35,7 @@ distant — avec édition des fichiers directement dans ton éditeur habituel.
 
 - 🔌 **Connexions SSH** sauvegardées, rangées en dossiers (glisser-déposer)
 - 🔑 Authentification par **mot de passe** ou **clé privée** (gestionnaire de clés)
-- 🪟 **Terminal** multi-onglets (xterm.js), copier/coller `Ctrl+Maj+C/V`
+- 🪟 **Terminal** multi-onglets (xterm.js), copier/coller `Ctrl+Maj+C/V` ou clic droit (sélection → copie, sinon → colle), zoom `Ctrl+molette` / `Ctrl +/-` / `Ctrl 0`
 - 📂 **Explorateur SFTP** : navigation, icônes par type de fichier, clic droit
   (nouveau fichier/dossier, supprimer, « ouvrir un terminal ici »)
 - ✨ **Édition aller-retour** : double-clic sur un fichier → il s'ouvre dans ton

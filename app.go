@@ -917,6 +917,7 @@ type Store struct {
 	Connections []Connection `json:"connections"`
 	Keys        []SSHKey     `json:"keys"`
 	Language    string       `json:"language"` // code langue choisi ("" = détection auto)
+	FontSize    int          `json:"fontSize,omitempty"` // taille police terminal (0 = défaut)
 }
 
 // storePath renvoie le chemin du fichier de config (et crée le dossier).
